@@ -152,7 +152,6 @@ if [[ "${RealitySubDomain}.${RealityMainDomain}" != "${reality_domain}" ]] ; the
 fi
 
 ###############################Install Packages#########################################################
-ufw disable
 if [[ ${INSTALL} == *"y"* ]]; then
 
          version=$(grep -oP '(?<=VERSION_ID=")[0-9]+' /etc/os-release)
@@ -192,23 +191,15 @@ if [[ ${AUTODOMAIN} == *"y"* ]]; then
         msg_err "Auto-domain $domain does not resolve to this server IP ($IP4). Fix DNS/service and retry."
         exit 1
     fi
-    if ! resolve_to_ip "$reality_domain"; then
-        msg_err "Auto-domain $reality_domain does not resolve to this server IP ($IP4). Fix DNS/service and retry."
-        exit 1
-    fi
 fi
 
 
-certbot certonly --standalone --non-interactive --agree-tos --register-unsafely-without-email -d "$domain"
+if [[ ! -d "/etc/letsencrypt/live/${domain}/" ]]; then
+	certbot certonly --standalone --non-interactive --agree-tos --register-unsafely-without-email -d "$domain"
+fi
 if [[ ! -d "/etc/letsencrypt/live/${domain}/" ]]; then
  	systemctl start nginx >/dev/null 2>&1
 	msg_err "$domain SSL could not be generated! Check Domain/IP Or Enter new domain!" && exit 1
-fi
-
-certbot certonly --standalone --non-interactive --agree-tos --register-unsafely-without-email -d "$reality_domain"
-if [[ ! -d "/etc/letsencrypt/live/${reality_domain}/" ]]; then
- 	systemctl start nginx >/dev/null 2>&1
-	msg_err "$reality_domain SSL could not be generated! Check Domain/IP Or Enter new domain!" && exit 1
 fi
 ################################# Access to configs only with cloudflare#################################
 
@@ -252,7 +243,6 @@ upstream www {
 
 server {
     proxy_protocol on;
-    set_real_ip_from unix:;
     listen          443;
     proxy_pass      \$sni_name;
     ssl_preread     on;
@@ -459,52 +449,11 @@ cat > "/etc/nginx/snippets/includes.conf" << EOF
 	}
 	location / { try_files \$uri \$uri/ =404; }
 EOF
-
-cat > "/etc/nginx/sites-available/${reality_domain}" << EOF
-server {
-	server_tokens off;
-	server_name ${reality_domain};
-	listen 9443 ssl http2;
-	listen [::]:9443 ssl http2;
-	index index.html index.htm index.php index.nginx-debian.html;
-	root /var/www/html/;
-	ssl_protocols TLSv1.2 TLSv1.3;
-	ssl_ciphers HIGH:!aNULL:!eNULL:!MD5:!DES:!RC4:!ADH:!SSLv3:!EXP:!PSK:!DSS;
-	ssl_certificate /etc/letsencrypt/live/$reality_domain/fullchain.pem;
-	ssl_certificate_key /etc/letsencrypt/live/$reality_domain/privkey.pem;
-	if (\$host !~* ^(.+\.)?${reality_domain}\$ ){return 444;}
-	if (\$scheme ~* https) {set \$safe 1;}
-	if (\$ssl_server_name !~* ^(.+\.)?${reality_domain}\$ ) {set \$safe "\${safe}0"; }
-	if (\$safe = 10){return 444;}
-	if (\$request_uri ~ "(\"|'|\`|~|,|:|--|;|%|\\$|&&|\?\?|0x00|0X00|\||\\|\{|\}|\[|\]|<|>|\.\.\.|\.\.\/|\/\/\/)"){set \$hack 1;}
-	error_page 400 401 402 403 500 501 502 503 504 =404 /404;
-	proxy_intercept_errors on;
-	#X-UI Admin Panel
-	location /${panel_path}/ {
-		proxy_redirect off;
-		proxy_set_header Host \$host;
-		proxy_set_header X-Real-IP \$remote_addr;
-		proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-		proxy_pass http://127.0.0.1:${panel_port};
-		break;
-	}
-        location /$panel_path {
-		proxy_redirect off;
-		proxy_set_header Host \$host;
-		proxy_set_header X-Real-IP \$remote_addr;
-		proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-		proxy_pass http://127.0.0.1:${panel_port};
-		break;
-	}
-include /etc/nginx/snippets/includes.conf;
-}
-EOF
 ##################################Check Nginx status####################################################
 if [[ -f "/etc/nginx/sites-available/${domain}" ]]; then
 	unlink "/etc/nginx/sites-enabled/default" >/dev/null 2>&1
 	rm -f "/etc/nginx/sites-enabled/default" "/etc/nginx/sites-available/default"
 	ln -s "/etc/nginx/sites-available/${domain}" "/etc/nginx/sites-enabled/" 2>/dev/null
-        ln -s "/etc/nginx/sites-available/${reality_domain}" "/etc/nginx/sites-enabled/" 2>/dev/null
 	ln -s "/etc/nginx/sites-available/80.conf" "/etc/nginx/sites-enabled/" 2>/dev/null
 else
 	msg_err "${domain} nginx config not exist!" && exit 1
@@ -1105,11 +1054,7 @@ crontab -l | grep -v "certbot\|x-ui\|cloudflareips" | crontab -
 (crontab -l 2>/dev/null; echo '@daily x-ui restart > /dev/null 2>&1 && nginx -s reload;') | crontab -
 (crontab -l 2>/dev/null; echo '@monthly certbot renew --nginx --non-interactive --post-hook "nginx -s reload" > /dev/null 2>&1;') | crontab -
 ##################################ufw###################################################################
-ufw disable
-ufw allow 22/tcp
-ufw allow 80/tcp
-ufw allow 443/tcp
-ufw --force enable  
+msg_inf "To open firewall run: ufw allow 80/tcp; ufw allow 443/tcp; при необходимости ufw allow 22/tcp; затем ufw enable"
 ##################################Show Details##########################################################
 
 if systemctl is-active --quiet x-ui; then clear
